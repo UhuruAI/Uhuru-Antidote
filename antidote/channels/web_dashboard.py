@@ -1,7 +1,7 @@
 """Web admin dashboard for Antidote.
 
-Serves a single-page admin UI at /dashboard/ with 8 tabs:
-  Kanban | Docs | Content | Metrics | Activity | Memory | Scheduler | Config
+Serves a single-page admin UI at /dashboard/ with 9 tabs:
+  Kanban | Docs | Content | Metrics | Activity | Memory | Scheduler | Config | Settings
 
 Security:
   - All HTTP endpoints require HTTP Basic Auth (admin only).
@@ -122,7 +122,9 @@ label{color:#8b949e;font-size:11px;display:block;margin-bottom:3px}
   <button class="tab-btn" onclick="showTab('memory',this)">Memory</button>
   <button class="tab-btn" onclick="showTab('scheduler',this)">Scheduler</button>
   <button class="tab-btn" onclick="showTab('config',this)">Config</button>
+  <button class="tab-btn" onclick="showTab('settings',this)">Settings</button>
   <div class="ws-dot" id="wsDot" title="WebSocket"></div>
+  <button class="btn btn-sm" onclick="logout()" style="margin-left:8px;border-color:#f85149;color:#f85149">Logout</button>
 </nav>
 
 <div id="panel-kanban" class="panel active">
@@ -243,6 +245,31 @@ label{color:#8b949e;font-size:11px;display:block;margin-bottom:3px}
   </div>
 </div>
 
+<div id="panel-settings" class="panel">
+  <h2 style="margin-bottom:16px">Settings</h2>
+  <div class="card" style="margin-bottom:12px">
+    <h3 style="margin-bottom:12px">Agent</h3>
+    <div class="form-row"><label>Agent Name</label><input type="text" id="settingName" style="width:100%;max-width:320px"></div>
+    <div class="form-row"><label>AI Model (OpenRouter)</label><input type="text" id="settingModel" style="width:100%;max-width:400px" placeholder="e.g. anthropic/claude-sonnet-4.6"></div>
+    <div class="form-row"><label>Max Context Memories</label><input type="number" id="settingMaxMem" style="width:100px" min="1" max="50"></div>
+    <div class="form-row"><label>Shell Command Timeout (seconds)</label><input type="number" id="settingTimeout" style="width:100px" min="5" max="300"></div>
+    <button class="btn btn-green" onclick="saveSettings()">Save Changes</button>
+    <span id="settingsSavedMsg" style="color:#00D26A;margin-left:10px;display:none">Saved — restart the service to apply.</span>
+  </div>
+  <div class="card" style="margin-bottom:12px">
+    <h3 style="margin-bottom:12px">Change Dashboard Password</h3>
+    <div class="form-row"><label>New Password (min 6 chars)</label><input type="password" id="newPassword" style="width:100%;max-width:320px"></div>
+    <div class="form-row"><label>Confirm Password</label><input type="password" id="confirmPassword" style="width:100%;max-width:320px"></div>
+    <button class="btn btn-amber" onclick="changePassword()">Change Password</button>
+    <span id="passwordSavedMsg" style="color:#00D26A;margin-left:10px;display:none">Password changed — takes effect immediately.</span>
+  </div>
+  <div class="card" style="border-color:#f85149">
+    <h3 style="margin-bottom:8px;color:#f85149">Session</h3>
+    <p style="color:#8b949e;font-size:11px;margin-bottom:10px">Logging out clears your browser credentials. In Chrome you may also need to close the tab.</p>
+    <button class="btn btn-red" onclick="logout()">Logout</button>
+  </div>
+</div>
+
 <!-- Task modal -->
 <div class="overlay" id="taskOverlay">
   <div class="modal">
@@ -331,6 +358,7 @@ function showTab(name,btn){
   else if(name==='memory')loadMemory();
   else if(name==='scheduler')loadScheduler();
   else if(name==='config')loadConfig();
+  else if(name==='settings')loadSettings();
 }
 
 function connectWS(){
@@ -635,6 +663,46 @@ function loadConfig(){
   api('/config').then(function(cfg){
     document.getElementById('configPre').textContent=JSON.stringify(cfg,null,2);
   }).catch(function(){});
+}
+
+/* --- SETTINGS --- */
+function loadSettings(){
+  api('/settings').then(function(s){
+    document.getElementById('settingName').value=s.name||'';
+    document.getElementById('settingModel').value=s.model||'';
+    document.getElementById('settingMaxMem').value=s.max_context_memories||10;
+    document.getElementById('settingTimeout').value=s.command_timeout||60;
+  }).catch(function(){});
+}
+function saveSettings(){
+  var body={
+    name:document.getElementById('settingName').value.trim(),
+    model:document.getElementById('settingModel').value.trim(),
+    max_context_memories:parseInt(document.getElementById('settingMaxMem').value)||10,
+    command_timeout:parseInt(document.getElementById('settingTimeout').value)||60
+  };
+  api('/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(){
+    var msg=document.getElementById('settingsSavedMsg');
+    msg.style.display='inline';setTimeout(function(){msg.style.display='none';},4000);
+  }).catch(function(e){alert('Error: '+e.message);});
+}
+function changePassword(){
+  var p1=document.getElementById('newPassword').value;
+  var p2=document.getElementById('confirmPassword').value;
+  if(p1.length<6){alert('Password must be at least 6 characters.');return;}
+  if(p1!==p2){alert('Passwords do not match.');return;}
+  api('/change-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:p1})}).then(function(){
+    document.getElementById('newPassword').value='';
+    document.getElementById('confirmPassword').value='';
+    var msg=document.getElementById('passwordSavedMsg');
+    msg.style.display='inline';setTimeout(function(){msg.style.display='none';},4000);
+  }).catch(function(e){alert('Error: '+e.message);});
+}
+function logout(){
+  var req=new XMLHttpRequest();
+  req.open('GET','/dashboard/logout',true,'__logout__','__logout__');
+  req.onloadend=function(){window.location.replace('/dashboard/');};
+  req.send();
 }
 
 /* --- Helpers --- */
@@ -1215,5 +1283,60 @@ class WebDashboard:
                 return _mask(cfg)
             except Exception:
                 return {}
+
+        # =============================================================
+        # SETTINGS
+        # =============================================================
+        @app.get("/dashboard/api/settings")
+        async def get_settings(_user=Depends(_check_auth)):
+            from antidote.config import CONFIG_PATH
+            raw: dict = {}
+            if os.path.exists(CONFIG_PATH):
+                with open(CONFIG_PATH) as f:
+                    raw = json.load(f)
+            return {
+                "name": raw.get("name", "Antidote"),
+                "model": raw.get("providers", {}).get("openrouter", {}).get("model", ""),
+                "max_context_memories": raw.get("memory", {}).get("max_context_memories", 10),
+                "command_timeout": raw.get("safety", {}).get("max_command_timeout", 60),
+            }
+
+        @app.patch("/dashboard/api/settings")
+        async def save_settings(body: dict, _user=Depends(_check_auth)):
+            from antidote.config import CONFIG_PATH
+            raw: dict = {}
+            if os.path.exists(CONFIG_PATH):
+                with open(CONFIG_PATH) as f:
+                    raw = json.load(f)
+            if "name" in body and str(body["name"]).strip():
+                raw["name"] = str(body["name"]).strip()
+            if "model" in body and str(body["model"]).strip():
+                raw.setdefault("providers", {}).setdefault("openrouter", {})["model"] = str(body["model"]).strip()
+            if "max_context_memories" in body:
+                raw.setdefault("memory", {})["max_context_memories"] = max(1, int(body["max_context_memories"]))
+            if "command_timeout" in body:
+                raw.setdefault("safety", {})["max_command_timeout"] = max(5, int(body["command_timeout"]))
+            with open(CONFIG_PATH, "w") as f:
+                json.dump(raw, f, indent=2)
+            return {"ok": True, "message": "Saved. Restart the service to apply changes."}
+
+        @app.post("/dashboard/api/change-password")
+        async def change_password_endpoint(body: dict, _user=Depends(_check_auth)):
+            new_pass = str(body.get("password", "")).strip()
+            if len(new_pass) < 6:
+                raise HTTPException(400, "Password must be at least 6 characters")
+            from antidote.security.secrets import SecretStore
+            SecretStore().save_secret("DASHBOARD_PASSWORD", new_pass)
+            return {"ok": True}
+
+        @app.get("/dashboard/logout")
+        async def logout_endpoint():
+            """Return 401 to clear browser Basic Auth credentials."""
+            return Response(
+                content="Logged out. Click your browser Back button and log in again.",
+                status_code=401,
+                media_type="text/plain",
+                headers={"WWW-Authenticate": 'Basic realm="Antidote Dashboard"'},
+            )
 
         self._app = app
