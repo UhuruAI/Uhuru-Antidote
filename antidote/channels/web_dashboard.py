@@ -363,9 +363,10 @@ function showTab(name,btn){
 
 function connectWS(){
   var proto=location.protocol==='https:'?'wss':'ws';
-  ws=new WebSocket(proto+'://'+location.host+'/dashboard/ws');
+  try{ws=new WebSocket(proto+'://'+location.host+'/dashboard/ws');}catch(e){setTimeout(connectWS,10000);return;}
   ws.onopen=function(){document.getElementById('wsDot').classList.add('on');};
-  ws.onclose=function(){document.getElementById('wsDot').classList.remove('on');setTimeout(connectWS,3000);};
+  ws.onerror=function(){};  // suppress console errors; onclose handles retry
+  ws.onclose=function(){document.getElementById('wsDot').classList.remove('on');setTimeout(connectWS,10000);};
   ws.onmessage=function(e){
     try{
       var msg=JSON.parse(e.data);
@@ -699,10 +700,8 @@ function changePassword(){
   }).catch(function(e){alert('Error: '+e.message);});
 }
 function logout(){
-  var req=new XMLHttpRequest();
-  req.open('GET','/dashboard/logout',true,'__logout__','__logout__');
-  req.onloadend=function(){window.location.replace('/dashboard/');};
-  req.send();
+  // Navigate directly — server returns 401 which prompts browser to clear credentials
+  window.location.href='/dashboard/logout';
 }
 
 /* --- Helpers --- */
@@ -1333,9 +1332,9 @@ class WebDashboard:
         async def logout_endpoint():
             """Return 401 to clear browser Basic Auth credentials."""
             return Response(
-                content="Logged out. Click your browser Back button and log in again.",
+                content='<html><head><meta charset="UTF-8"><style>body{background:#0d1117;color:#c9d1d9;font-family:monospace;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}</style></head><body><div style="text-align:center"><h2 style="color:#00D26A">Logged out</h2><p style="margin:12px 0;color:#8b949e">Your session has been cleared.</p><a href="/dashboard/" style="color:#00D26A">Login again</a></div></body></html>',
                 status_code=401,
-                media_type="text/plain",
+                media_type="text/html",
                 headers={"WWW-Authenticate": 'Basic realm="Antidote Dashboard"'},
             )
 
