@@ -1,0 +1,67 @@
+[Unit]
+Description=Antidote AI Agent
+Documentation=https://github.com/earlyaidopters/antidote
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=ANTIDOTE_PATH
+ExecStart=ANTIDOTE_PATH/start.sh
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:ANTIDOTE_LOG_PATH/antidote.log
+StandardError=append:ANTIDOTE_LOG_PATH/antidote-error.log
+
+# ── Security hardening ────────────────────────────────────────────────────────
+# Prevent the process from gaining new privileges via setuid/setgid binaries.
+NoNewPrivileges=true
+
+# Give the service its own private /tmp, isolated from other processes.
+PrivateTmp=true
+
+# Mount /usr, /boot, /etc as read-only. Antidote has no reason to write there.
+ProtectSystem=strict
+
+# Home directories are read-only; only the paths below may be written to.
+ProtectHome=read-only
+
+# Explicit write allowlist: config/memory dir, repo dir, and log dir.
+# ANTIDOTE_PATH and ANTIDOTE_LOG_PATH are substituted by the wizard at install time.
+ReadWritePaths=%h/.antidote ANTIDOTE_PATH ANTIDOTE_LOG_PATH
+
+# Kernel hardening — block /proc/sys writes, module loading, kernel log access.
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+
+# cgroups read-only — blocks resource limit manipulation.
+ProtectControlGroups=true
+
+# Block hostname and clock changes.
+ProtectHostname=true
+ProtectClock=true
+
+# Prevent setuid/setgid file creation and real-time scheduling abuse.
+RestrictSUIDSGID=true
+RestrictRealtime=true
+
+# Clean up IPC objects on service exit.
+RemoveIPC=true
+
+# Lock execution domain (blocks personality(2) syscall abuse).
+LockPersonality=true
+
+# NOTE: MemoryDenyWriteExecute must remain false.
+# CPython and the cryptography library require writable+executable memory pages.
+MemoryDenyWriteExecute=false
+
+# Drop all Linux capabilities — Antidote needs none.
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# Only allow the native syscall ABI (blocks 32-bit emulation).
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

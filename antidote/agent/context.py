@@ -13,6 +13,7 @@ from pathlib import Path
 from antidote.config import Config
 from antidote.memory.store import MemoryStore
 from antidote.providers.base import Message, ToolDefinition
+from antidote.security import injection_guard
 
 
 # Rough token estimation: ~4 chars per token on average
@@ -44,10 +45,12 @@ class ContextBuilder:
         config: Config,
         memory: MemoryStore,
         tools: object | None = None,
+        doc_store: object | None = None,
     ) -> None:
         self._config = config
         self._memory = memory
         self._tools = tools  # ToolRegistry instance
+        self._doc_store = doc_store  # DocStore instance (optional)
 
     def _resolve_identity_path(self, relative_path: str) -> str:
         """Resolve an identity file path relative to the project workspace dir."""
@@ -155,10 +158,37 @@ class ContextBuilder:
         if memory_section:
             result.append(Message(role="system", content=memory_section))
 
+        # Inject top-3 relevant document chunks from the knowledge base
+        if self._doc_store is not None:
+            try:
+                doc_results = await self._doc_store.search(query, limit=3)
+                if doc_results:
+                    doc_lines = ["Relevant document excerpts:"]
+                    for r in doc_results:
+                        score_pct = int(r["score"] * 100)
+                        doc_lines.append(
+                            f"[{r['filename']} — {score_pct}% relevant]\n{r['content'][:800]}"
+                        )
+                    result.append(Message(role="system", content="\n\n".join(doc_lines)))
+            except Exception:
+                pass  # Doc store failure must never break the agent
+
         # Add truncated history
         result.extend(history_messages)
 
-        # Add the new user query
-        result.append(Message(role="user", content=query))
+        # Scan user query for prompt injection before passing to LLM
+        safety_cfg = self._config.safety
+        guard_cfg = safety_cfg.get("injection_guard", {})
+        if isinstance(guard_cfg, object) and not isinstance(guard_cfg, dict):
+            guard_cfg = guard_cfg.to_dict() if hasattr(guard_cfg, "to_dict") else {}
+        guard_enabled = guard_cfg.get("enabled", True) if isinstance(guard_cfg, dict) else True
+        guard_mode = guard_cfg.get("mode", "warn") if isinstance(guard_cfg, dict) else "warn"
+
+        safe_query = query
+        if guard_enabled:
+            safe_query, _ = injection_guard.inspect(query, mode=guard_mode)
+
+        # Add the (possibly sanitized) user query
+        result.append(Message(role="user", content=safe_query))
 
         return result

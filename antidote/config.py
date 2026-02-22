@@ -27,6 +27,7 @@ DEFAULTS: dict[str, Any] = {
     "version": "0.1.0",
     "providers": {
         "default": "openrouter",
+        "chain": [],  # Empty = no failover. Set to ["openrouter", "ollama"] to enable.
         "openrouter": {
             "model": "anthropic/claude-sonnet-4-20250514",
         },
@@ -34,10 +35,23 @@ DEFAULTS: dict[str, Any] = {
             "model": "llama3.2",
             "base_url": "http://localhost:11434",
         },
+        "antigravity": {
+            "model": "claude-sonnet-4-5",   # or claude-opus-4-6-thinking
+        },
     },
     "channels": {
         "telegram": {
             "enabled": True,
+        },
+        "webhook": {
+            "enabled": False,   # Set to true to accept HTTP POST triggers
+            "host": "0.0.0.0",
+            "port": 8080,
+        },
+        "dashboard": {
+            "enabled": False,   # Set to true to enable the web admin dashboard
+            "host": "127.0.0.1",
+            "port": 7433,
         },
     },
     "memory": {
@@ -60,6 +74,40 @@ DEFAULTS: dict[str, Any] = {
             "> /dev/sd",
         ],
         "max_command_timeout": 60,
+        "leak_detection": {
+            "enabled": True,
+            "redact": True,
+        },
+        "injection_guard": {
+            "enabled": True,
+            "mode": "warn",  # "warn" to sanitize, "block" to reject the message
+        },
+        "browser_allowed_domains": [],  # empty = all domains; e.g. ["example.com", "bbc.co.uk"]
+    },
+    "composio": {
+        "entity_id": "default",  # Composio entity ID for connected accounts
+    },
+    "mcp": {
+        "servers": [],  # List of MCP server configs: {name, type, command, env}
+    },
+    "whisper": {
+        "model": "base",    # tiny | base | small | medium | large
+        "device": "cpu",    # cpu | cuda
+    },
+    "skills": {
+        "enabled": [],          # Empty = load all; or restrict: ["weather", "places"]
+        "user_skills_dir": "~/.antidote/skills",
+    },
+    "team": {
+        "enabled": True,        # Set to false to disable specialist agent delegation
+    },
+    "tts": {
+        "default_voice_id": "EXAVITQu4vr4xnSDxMaL",  # ElevenLabs voice (Rachel)
+        "model": "eleven_turbo_v2",                    # ElevenLabs model
+    },
+    "media": {
+        "storage_dir": "~/.antidote/media",
+        "max_file_size_mb": 100,
     },
 }
 

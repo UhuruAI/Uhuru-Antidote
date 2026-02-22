@@ -1,3 +1,4 @@
+# Core runtime
 litellm>=1.40.0
 python-telegram-bot>=21.0
 cryptography>=42.0
@@ -5,3 +6,28 @@ aiosqlite>=0.20.0
 python-dotenv>=1.0
 rich>=13.0
 questionary>=2.0
+
+# Phase 1 — Security & Reliability
+apscheduler>=3.10.0          # Cron scheduling (also used in Phase 2)
+
+# Phase 2 — Core Business PA Capabilities
+PyPDF2>=3.0.0                # PDF document parsing
+python-docx>=1.0.0           # DOCX document parsing
+openpyxl>=3.1.0              # Excel (XLSX) document parsing
+sentence-transformers>=2.7.0 # Local vector embeddings (all-MiniLM-L6-v2, ~80MB)
+openai-whisper>=20231117     # Local voice-to-text transcription
+trafilatura>=1.8.0           # Web article text extraction
+yt-dlp>=2024.1.0             # YouTube / podcast audio download
+
+# Phase 3 — Integrations & Automation
+composio-core>=0.4.0         # 1000+ app OAuth integrations (Gmail, Calendar, Slack, etc.)
+fastapi>=0.111.0             # Webhook + web dashboard HTTP server
+uvicorn>=0.29.0              # ASGI server for FastAPI
+playwright>=1.44.0           # Headless browser automation
+mcp>=1.0.0                   # Model Context Protocol client (MCP servers)
+
+# Phase 4 — Intelligence Upgrades
+googlemaps>=4.10.0           # Google Places API (places skill; needs GOOGLE_MAPS_API_KEY)
+
+# Phase 5 — UX & Nice-to-Have
+pyttsx3>=2.90                # Offline TTS fallback (no API key needed; optional)

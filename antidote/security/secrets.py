@@ -1,8 +1,12 @@
 """Encrypted secret store using Fernet symmetric encryption.
 
 Secrets are stored in ~/.antidote/.secrets as JSON with Fernet-encrypted values.
-The encryption key is derived from the macOS hardware UUID via PBKDF2, making
-the secrets file useless if copied to another machine.
+
+Key derivation strategy (in priority order):
+  1. macOS: hardware UUID via ioreg — machine-bound, no file to lose.
+  2. Linux / fallback: random keyfile at ~/.antidote/.keyfile (chmod 600,
+     created automatically on first run). Back this file up to a password
+     manager — losing it means losing access to all encrypted secrets.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ SALT = b"antidote-secret-store-v1"  # Fixed salt; security comes from hardware U
 
 
 def _get_hardware_uuid() -> str | None:
-    """Get macOS hardware UUID from ioreg."""
+    """Get macOS hardware UUID from ioreg. Returns None on Linux (expected — fallback to .keyfile)."""
     try:
         result = subprocess.run(
             ["ioreg", "-d2", "-c", "IOPlatformExpertDevice"],

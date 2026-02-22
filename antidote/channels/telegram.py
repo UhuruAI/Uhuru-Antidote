@@ -195,7 +195,7 @@ class TelegramChannel(BaseChannel):
             if not text:
                 text = f"[Document received: {doc.file_name or 'unnamed'}]"
 
-        # Handle voice messages
+        # Handle voice messages — auto-transcribe with Whisper when available
         if message.voice:
             voice = message.voice
             file = await voice.get_file()
@@ -204,7 +204,18 @@ class TelegramChannel(BaseChannel):
             media = media or []
             media.append({"type": "voice", "url": temp_path, "caption": ""})
             if not text:
-                text = "[Voice message received. Transcription is not yet available.]"
+                try:
+                    from antidote.tools.whisper_tool import transcribe_audio
+                    whisper_cfg = self._config.get("whisper", {})
+                    if hasattr(whisper_cfg, "to_dict"):
+                        whisper_cfg = whisper_cfg.to_dict()
+                    model_name = whisper_cfg.get("model", "base") if whisper_cfg else "base"
+                    device = whisper_cfg.get("device", "cpu") if whisper_cfg else "cpu"
+                    transcribed = transcribe_audio(temp_path, model_name=model_name, device=device)
+                    text = transcribed if transcribed else "[Voice message — transcription unavailable]"
+                except Exception as exc:
+                    logger.warning("Whisper transcription failed: %s", exc)
+                    text = "[Voice message — transcription unavailable]"
 
         if not text:
             return

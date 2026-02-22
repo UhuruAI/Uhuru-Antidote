@@ -3,11 +3,16 @@
 Provides persistent, full-text-searchable memory using SQLite with FTS5
 virtual tables. Supports async access via aiosqlite with WAL mode for
 concurrent reads during writes.
+
+Hybrid search: blends BM25 keyword ranking (40%) with cosine vector
+similarity (60%) when sentence-transformers is installed. Falls back to
+BM25-only when embeddings are unavailable.
 """
 
 from __future__ import annotations
 
 import os
+import struct
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -80,6 +85,26 @@ END;
 """
 
 
+def _encode_embedding(text: str) -> bytes | None:
+    """Encode text as a compact float32 BLOB, or None if embedder unavailable."""
+    from antidote.memory.embedder import get_embedder
+    embedder = get_embedder()
+    if embedder is None:
+        return None
+    vec = embedder.encode(text)
+    if vec is None:
+        return None
+    return struct.pack(f"{len(vec)}f", *vec)
+
+
+def _decode_embedding(blob: bytes) -> list[float] | None:
+    """Decode a float32 BLOB back to a list of floats."""
+    if not blob:
+        return None
+    n = len(blob) // 4
+    return list(struct.unpack(f"{n}f", blob))
+
+
 def _word_overlap(a: str, b: str) -> float:
     """Return the fraction of shared words between two strings (0-1)."""
     words_a = set(a.lower().split())
@@ -111,7 +136,12 @@ class MemoryStore(BaseMemory):
         self._db = await aiosqlite.connect(self._db_path)
         await self._db.execute("PRAGMA journal_mode=WAL")
         await self._db.executescript(_SCHEMA)
-        await self._db.commit()
+        # Add embedding column to existing databases (migration)
+        try:
+            await self._db.execute("ALTER TABLE memories ADD COLUMN embedding BLOB")
+            await self._db.commit()
+        except Exception:
+            pass  # Column already exists
 
     async def _ensure_db(self) -> aiosqlite.Connection:
         if self._db is None:
@@ -143,18 +173,21 @@ class MemoryStore(BaseMemory):
                     await db.commit()
                     return row[0]
 
-        # No duplicate found — insert new
+        # No duplicate found — insert new with optional embedding
+        embedding_blob = _encode_embedding(content)
         async with db.execute(
-            "INSERT INTO memories (content, category) VALUES (?, ?)",
-            (content, category),
+            "INSERT INTO memories (content, category, embedding) VALUES (?, ?, ?)",
+            (content, category, embedding_blob),
         ) as cursor:
             mem_id = cursor.lastrowid
         await db.commit()
         return mem_id  # type: ignore[return-value]
 
     async def search(self, query: str, limit: int = 10) -> list[MemoryEntry]:
-        """Search memories using FTS5 MATCH with bm25() ranking.
+        """Search memories using hybrid BM25 + cosine similarity ranking.
 
+        Blends BM25 keyword ranking (40%) with cosine vector similarity (60%).
+        Falls back to BM25-only when sentence-transformers is not installed.
         Returns results ordered by relevance (best match first).
         """
         db = await self._ensure_db()
@@ -163,38 +196,69 @@ class MemoryStore(BaseMemory):
         safe_query = query.replace('"', '""')
         fts_query = f'"{safe_query}"'
 
-        results: list[MemoryEntry] = []
+        # Get query embedding once (None if sentence-transformers not installed)
+        from antidote.memory.embedder import get_embedder
+        embedder = get_embedder()
+        query_vec = embedder.encode(query) if embedder else None
+
+        # Fetch extra candidates so re-ranking has room to promote cosine winners
+        fetch_limit = limit * 3 if query_vec is not None else limit
+        candidates: list[tuple] = []
         try:
             async with db.execute(
                 """
-                SELECT m.id, m.content, m.category, m.created_at, bm25(memories_fts) AS rank
+                SELECT m.id, m.content, m.category, m.created_at,
+                       bm25(memories_fts) AS rank, m.embedding
                 FROM memories_fts
                 JOIN memories m ON m.id = memories_fts.rowid
                 WHERE memories_fts MATCH ?
                 ORDER BY rank
                 LIMIT ?
                 """,
-                (fts_query, limit),
+                (fts_query, fetch_limit),
             ) as cursor:
                 async for row in cursor:
-                    # bm25() returns negative values (more negative = more relevant)
-                    # Normalize to 0-1 scale where 1 = most relevant
-                    raw_rank = row[4]
-                    relevance = min(1.0, max(0.0, -raw_rank))
-                    results.append(
-                        MemoryEntry(
-                            id=row[0],
-                            content=row[1],
-                            category=row[2],
-                            created_at=row[3],
-                            relevance=relevance,
-                        )
-                    )
+                    candidates.append(row)
         except aiosqlite.OperationalError:
             # No matches or FTS table issue — return empty
-            pass
+            return []
 
-        return results
+        if not candidates:
+            return []
+
+        # Score and re-rank candidates
+        scored: list[tuple[float, tuple]] = []
+        for row in candidates:
+            raw_rank = row[4]
+            # bm25() returns negative values; scale to roughly 0-1
+            bm25_score = min(1.0, max(0.0, -raw_rank / 10.0))
+
+            cosine_score = 0.0
+            if query_vec is not None and row[5]:
+                stored_vec = _decode_embedding(row[5])
+                if stored_vec is not None:
+                    cosine_score = embedder.cosine(query_vec, stored_vec)
+
+            if query_vec is not None:
+                final_score = 0.4 * bm25_score + 0.6 * cosine_score
+            else:
+                final_score = bm25_score
+
+            scored.append((final_score, row))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        scored = scored[:limit]
+
+        return [
+            MemoryEntry(
+                id=row[0],
+                content=row[1],
+                category=row[2],
+                created_at=row[3],
+                relevance=round(score, 4),
+            )
+            for score, row in scored
+        ]
 
     async def forget(self, memory_id: int) -> bool:
         """Delete a specific memory by ID. Returns True if deleted."""
